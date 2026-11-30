@@ -9,6 +9,7 @@ CF_ACCOUNT_ID = (os.environ.get("CF_ACCOUNT_ID") or "").strip()
 CF_API_TOKEN = (os.environ.get("CF_API_TOKEN") or "").strip()
 SITE_URL = "https://catherinewilliamshub.github.io"
 HISTORY_FILE = "pins_history_v6.json"
+MAX_PINS_PER_BOARD = 180
 _GEMINI_TEXT_MODELS = None
 
 BOARDS_CONFIG = {
@@ -329,6 +330,37 @@ def is_valid_local_image(image_url):
         return os.path.exists(fpath) and os.path.getsize(fpath) > 5000
     return True
 
+def cleanup_old_images(history, board_keys, keep_per_board=MAX_PINS_PER_BOARD):
+    prefix = f"{SITE_URL}/images/"
+    keep_files = set()
+
+    for k in board_keys:
+        valid_items = [it for it in history.get(k, []) if is_valid_local_image(it.get("image_url", ""))]
+        history[k] = valid_items[:keep_per_board]
+        for it in history[k]:
+            img_url = it.get("image_url", "")
+            if img_url.startswith(prefix):
+                keep_files.add(img_url[len(prefix):])
+
+    if not keep_files or not os.path.isdir("images"):
+        return
+
+    board_prefixes = tuple(f"{k}_" for k in board_keys)
+    deleted = 0
+    for fname in os.listdir("images"):
+        if fname.startswith(board_prefixes) and fname.lower().endswith((".jpg", ".jpeg", ".png", ".webp")):
+            if fname not in keep_files:
+                try:
+                    os.remove(os.path.join("images", fname))
+                    deleted += 1
+                except Exception as e:
+                    print(f"⚠️ Could not delete old image {fname}: {e}", flush=True)
+
+    if deleted:
+        print(f"🧹 Cleanup: Deleted {deleted} old image(s); keeping {len(keep_files)} active images.", flush=True)
+    else:
+        print(f"🧹 Cleanup: Storage is clean ({len(keep_files)} active images).", flush=True)
+
 def build_rss(board_title, xml_file, items):
     rss_items = ""
     valid_items = [it for it in items if is_valid_local_image(it.get("image_url", ""))]
@@ -389,6 +421,8 @@ if __name__ == "__main__":
             print(f"✅ Created new pin for {key}!", flush=True)
         except Exception as e:
             print(f"⚠️ Skipped {key}: {e}", flush=True)
+
+    cleanup_old_images(history, board_keys)
 
     for k in board_keys:
         build_rss(BOARDS_CONFIG[k]["board_name"], BOARDS_CONFIG[k]["xml_file"], history.get(k, []))
